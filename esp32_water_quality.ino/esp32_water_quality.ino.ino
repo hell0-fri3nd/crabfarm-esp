@@ -4,7 +4,6 @@
 #include <DallasTemperature.h>
 #include <HX711.h>
 #include <Preferences.h>
-#include <ModbusMaster.h>
 #include <WebServer.h>
 
 // ========== WiFi Configuration ==========
@@ -38,12 +37,6 @@ Preferences preferences;
 #define ECHO_PIN 19
 #define WATER_DETECT_PIN 39
 
-#define RS485_CONTROL 4
-#define RS485_RX 16
-#define RS485_TX 17
-#define AMMONIUM_ADDR 1
-
-ModbusMaster ammoniumSensor;
 OneWire oneWire(ONE_WIRE_BUS);
 DallasTemperature ds18b20(&oneWire);
 HX711 scale;
@@ -56,7 +49,6 @@ struct {
   float ph_value = 0.0;
   float tds_value = 0.0;
   float turbidity = 0.0;
-  float ammonium = 0.0;
   float weight = 0.0;
   float water_level_cm = 0.0;
   bool water_detected = false;
@@ -65,7 +57,6 @@ struct {
   bool ph_ok = false;
   bool tds_ok = false;
   bool turbidity_ok = false;
-  bool ammonium_ok = false;
   bool temp_ok = false;
   bool loadcell_ok = false;
   bool waterlevel_ok = false;
@@ -122,7 +113,6 @@ const float PH_SLOPE_VAL = 0.18;
 // ========== Timing ==========
 unsigned long last_data_send = 0;
 unsigned long last_temp_read = 0;
-unsigned long last_ammonium_read = 0;
 bool temp_waiting = false;
 bool status_printed = false;
 
@@ -403,16 +393,6 @@ float getWaterPercent() {
   return total <= 0 ? 0.0 : constrain((depth / total) * 100.0, 0.0, 100.0);
 }
 
-void readAmmonium() {
-  uint8_t result = ammoniumSensor.readInputRegisters(0x0000, 1);
-  if (result == ammoniumSensor.ku8MBSuccess) {
-    sensors.ammonium = ammoniumSensor.getResponseBuffer(0) / 10.0;
-    sensors.ammonium_ok = true;
-  } else {
-    sensors.ammonium_ok = false;
-  }
-}
-
 void checkConnections() {
   sensors.do_ok = (analogRead(DO_PIN) > 10 && analogRead(DO_PIN) < 4090);
   sensors.ph_ok = (analogRead(PH_PIN) > 10 && analogRead(PH_PIN) < 4090);
@@ -444,7 +424,6 @@ void sendSensorData() {
   json += "\"ph\":" + String(sensors.ph_ok ? sensors.ph_value : -1, 2) + ",";
   json += "\"tds\":" + String(sensors.tds_ok ? sensors.tds_value : -1, 0) + ",";
   json += "\"turbidity\":" + String(sensors.turbidity_ok ? sensors.turbidity : -1, 0) + ",";
-  json += "\"ammonium\":" + String(sensors.ammonium_ok ? sensors.ammonium : -1, 2) + ",";
   json += "\"weight\":" + String(sensors.loadcell_ok ? sensors.weight : -1, 2) + ",";
   json += "\"water_level\":" + String(sensors.waterlevel_ok ? sensors.water_level_cm : -1, 1) + ",";
   json += "\"water_percent\":" + String(getWaterPercent(), 1) + ",";
@@ -630,11 +609,6 @@ void updateSensors() {
       last_temp_read = millis();
       temp_waiting = true;
     }
-  }
-  
-  if (millis() - last_ammonium_read > 3000) {
-    readAmmonium();
-    last_ammonium_read = millis();
   }
   
   // Print continuous readings during calibration
@@ -953,13 +927,6 @@ void setup() {
   scale.begin(LOADCELL_DOUT, LOADCELL_SCK);
   scale.set_scale(cal_factor);
   scale.tare(10);
-  
-  pinMode(RS485_CONTROL, OUTPUT);
-  digitalWrite(RS485_CONTROL, LOW);
-  Serial2.begin(9600, SERIAL_8N1, RS485_RX, RS485_TX);
-  ammoniumSensor.begin(AMMONIUM_ADDR, Serial2);
-  ammoniumSensor.preTransmission([]() { digitalWrite(RS485_CONTROL, HIGH); });
-  ammoniumSensor.postTransmission([]() { digitalWrite(RS485_CONTROL, LOW); });
   
   Serial.print("[WIFI] Connecting");
   WiFi.begin(ssid, password);
